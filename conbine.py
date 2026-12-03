@@ -199,7 +199,7 @@ def zimen(grid, points):
     n = len(indices)
     seeds = indices[order[:max(1, n // 4)]]
 
-    ground = set(seeds)
+    ground = list(seeds)
 
     # 点の番号から格子上の位置を取得できるようにする
     cells = {
@@ -234,7 +234,7 @@ def zimen(grid, points):
             dz = abs(points[neighbor, 2] - points[current, 2])
 
             if dz < 2 and neighbor not in ground:
-                ground.add(neighbor)
+                ground[neighbor] = True
                 stack.append(neighbor)
 
     return np.array(list(ground), dtype=int)
