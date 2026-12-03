@@ -1,6 +1,57 @@
 import sys
 import numpy as np
-from scipy.spatial import Delaunay, cKDTree
+from collections import deque
+from scipy.spatial import Delaunay, QhullError
+from scipy.ndimage import label
+import time
+
+# 今のところベスト
+"""
+地面
+処理前: 3708394
+処理後: 257841
+削減率: 93.05%
+
+建物
+処理前: 4657357
+処理後: 3262764
+削減率: 29.94%
+
+全体
+処理前: 8365751
+処理後: 3520605
+削減率: 57.92%
+
+地面の三角形数: 514278
+建物の三角形数: 6481430
+実行時間: 594.69秒
+実行時間: 483.31秒
+"""
+# ==============================
+# パラメータ
+# ==============================
+
+# 曲率の閾値
+ground_sikii = 3
+building_sikii = 1
+
+# 地面と建物のcreaseAngle（単位：ラジアン）
+ground_crease_angle = 2 #1.0
+building_crease_angle = 1.5 #1.0
+
+# 地面判定
+GROUND_RATE = 0.3
+GROUND_BORDER = 0.7
+
+# 地面の平滑化
+SMOOTH_ROUNDS = 3
+SMOOTH_BORDER = 0.7
+
+# 点数が少ない建物を除外する閾値
+MIN_BUILDING_POINTS = 100
+
+output_file = f"sikii_{ground_sikii}_{building_sikii}.wrl"
+
 
 files = [
     "53394610_dsm_1m.dat",
@@ -13,8 +64,10 @@ files = [
     "53394641_dsm_1m.dat",
 ]
 
-NODATA = -9999.99
 
+# ==============================
+# データ読み込み
+# ==============================
 
 def read_dad():
     """グリッド作成に使うX座標と符号反転したY座標を読み込む."""
@@ -31,8 +84,12 @@ def read_dad():
     return points
 
 
-# 近い値でグループ化
+# ==============================
+# 座標のグループ化
+# ==============================
+
 def align_axis(values, eps):
+    """近い値を同じ座標としてグループ化する."""
     if not np.isfinite(values).all():
         raise ValueError("座標に有限でない値が含まれています")
 
@@ -49,295 +106,311 @@ def align_axis(values, eps):
     return indices, centers
 
 
-def miss_point(points, grid):
-    """欠損値を周囲8点のうち小さい方から4番目の値で補完する."""
+# ==============================
+# 欠損点の補完
+# ==============================
+
+def miss_point(points, grid):#ここを自分で作る＃二次元配列のgridを受け取り、欠損値を補完する関数を作る
+    #欠損値(-9999.99)を補完する.
+
+    L = []
+    #欠損点を見つけたら、その点の周囲八つを見て小さい方から見て4番目の値を欠損点の値にする
+
+    #すべての点で欠損点を探す
+    for i in range(len(grid)):
+        for j in range(len(grid[i])):
+
+            if grid[i][j] == -1: #変更：点が存在しないマスを除外
+                continue
+
+            if points[grid[i][j], 2] == -9999.99:
+                #周囲八つの点を見て小さい方から見て4番目の値を欠損点の値にする
+                neighbors = []
+                for x in range(-1, 2):
+                    for y in range(-1, 2):
+                        if x == 0 and y == 0:#自分自身の点は除外する
+                            continue
+
+                        if 0 <= i + x < len(grid) and 0 <= j + y < len(grid[i]): # 変更：列数の確認先を修正
+                            if grid[i + x][j + y] == -1: # 変更：周囲に点がない場合を除外
+                                continue
+
+                            if points[grid[i + x][j + y], 2] != -9999.99 and np.isfinite(points[grid[i + x][j + y], 2]): # 変更：無限大やnanも除外
+                                neighbors.append(points[grid[i + x][j + y], 2])
+
+                if len(neighbors) > 0: # 変更：周囲に有効な点がある場合だけ補完
+                    neighbors.sort()
+                    points[grid[i][j], 2] = neighbors[(len(neighbors) - 1) // 2]#小さい方から見て4番目の値を欠損点の値にする
+
+# ==============================
+# 有効な点の判定
+# ==============================
+
+def make_valid_grid(points, grid):
+    """欠損点を除いた有効な点の位置をTrueにする."""
+
+    valid_grid = grid >= 0
 
     for i in range(len(grid)):
         for j in range(len(grid[i])):
 
-            point_index = grid[i, j]
+            if valid_grid[i, j]:
 
-            # 点が存在しない場所は飛ばす
-            if point_index < 0:
+                point_id = grid[i, j]
+
+                if points[point_id, 2] == -9999.99 or not np.isfinite(points[point_id, 2]):
+                    valid_grid[i, j] = False # 変更：無効な点の場所をFalseにする
+
+    return valid_grid
+
+
+# ==============================
+# 地面と建物の分離
+# ==============================
+
+def judge_field(points, grid, valid_grid):
+    """低い点を基準にして、隣接する地面の点を判定する."""
+
+    ground_grid = np.zeros(grid.shape, dtype=bool)
+
+    valid_ids = grid[valid_grid]    #有効点のみ
+    heights = points[valid_ids, 2]  #Z座標を.
+
+    if len(heights) == 0:
+        return ground_grid
+
+    # 高さが低い方から GROUND_RATE（一旦30）%の点を開始地点にする
+    border = np.percentile(heights, GROUND_RATE * 100)
+
+    seeds = valid_grid & (points[np.maximum(grid, 0), 2] <= border)
+
+    queue = deque()
+
+    for i, j in zip(*np.where(seeds)):
+        ground_grid[i, j] = True
+        queue.append((i, j))
+
+    # 地面の点から上下左右に探索する
+    while queue:
+
+        i, j = queue.popleft()
+        current_id = grid[i, j]
+        current_z = points[current_id, 2]
+
+        for x, y in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
+
+            ni = i + x
+            nj = j + y
+            # gridの範囲外なら飛ばす
+            if not (0 <= ni < len(grid) and 0 <= nj < len(grid[i])):
                 continue
 
-            if points[point_index, 2] == NODATA:
+            # 有効な点がない場合、すでに地面なら飛ばす
+            if not valid_grid[ni, nj] or ground_grid[ni, nj]:
+                continue
+
+            neighbor_id = grid[ni, nj]
+            neighbor_z = points[neighbor_id, 2]
+
+            # 隣の点の高さの差がGROUND_BORDER(0.7？)以下なら地面にする
+            if neighbor_z - current_z <= GROUND_BORDER:
+                ground_grid[ni, nj] = True
+                queue.append((ni, nj))
+
+    return ground_grid
+
+
+# ==============================
+# 地面の補完
+# ==============================
+
+def fill_ground_holes(points, grid, ground_grid):
+    """地面の高さを行ごと（？でいいのか）に補間する."""
+
+    ground_surface = np.full(grid.shape, np.nan)
+
+    #行ごと
+    for i in range(len(grid)):
+
+        # その行にある地面の点を取得
+        ground_cols = np.where(ground_grid[i])[0]
+
+        if len(ground_cols) == 0:
+            continue
+
+        ground_ids = grid[i, ground_cols]
+        ground_heights = points[ground_ids, 2]
+
+        # 地面の点が1つだけの場合
+        if len(ground_cols) == 1:
+            ground_surface[i, :] = ground_heights[0]
+        else:
+            ground_surface[i, :] = np.interp(
+                np.arange(len(x_grid)), #補完したいとこ含め、列全体.
+                ground_cols,    #地面のある列.
+                ground_heights  #地面のある列の高さ.
+            )
+        #↑直線で補完的な
+    return ground_surface
+
+
+# ==============================
+# 地面の平滑化
+# ==============================
+
+def smoothing_field(ground_surface):
+    """地面の高さを四近傍平均で平滑化(Z座標変更のみ 削減はしない)."""
+    #SMOOTH_ROUNDS 平滑化回数(かりに３)
+    for _ in range(SMOOTH_ROUNDS):
+
+        new_surface = ground_surface.copy()
+        # 端を除いて調べる
+        for i in range(1, len(ground_surface) - 1):
+            for j in range(1, len(ground_surface[i]) - 1):
+
+                #最後に更新するために コピー.
+                current_z = ground_surface[i, j]
+
+                #ないなら飛ばす
+                if not np.isfinite(current_z):
+                    continue
 
                 neighbors = []
 
-                for x in range(-1, 2):
-                    for y in range(-1, 2):
+                for x, y in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
 
-                        if x == 0 and y == 0:
-                            continue
+                    neighbor_z = ground_surface[i + x, j + y]
 
-                        ni = i + x
-                        nj = j + y
+                    if not np.isfinite(neighbor_z):
+                        continue
 
-                        if not (0 <= ni < grid.shape[0]):
-                            continue
-
-                        if not (0 <= nj < grid.shape[1]):
-                            continue
-
-                        neighbor_index = grid[ni, nj]
-
-                        if neighbor_index < 0:
-                            continue
-
-                        z = points[neighbor_index, 2]
-
-                        if z != NODATA and np.isfinite(z):
-                            neighbors.append(z)
-
-                neighbors.sort()
+                    if abs(neighbor_z - current_z) <= SMOOTH_BORDER:
+                        neighbors.append(neighbor_z)
 
                 if len(neighbors) > 0:
-                    points[point_index, 2] = neighbors[(len(neighbors) - 1) // 2]
+                    new_surface[i, j] = (
+                        current_z + sum(neighbors)
+                    ) / (len(neighbors) + 1)
+        #更新
+        ground_surface = new_surface
+
+    return ground_surface
 
 
-def calc_curvs(points, grid):
-    """曲率を計算する。計算できない点は-1を格納する."""
+# ==============================
+# 曲率計算
+# ==============================
+
+def calc_curvs(points, grid, target_grid, height_grid):
+    """指定された点について曲率を計算する."""
 
     curvs = [-1] * len(points)
 
     dx = 1.0
     dy = 1.0
-
+    #橋除く.
     for i in range(1, len(y_grid) - 1):
-        for k in range(1, len(x_grid) - 1):
+        for j in range(1, len(x_grid) - 1):
 
-            if np.any(grid[i-1:i+2, k-1:k+2] < 0):
+            point_id = grid[i, j]
+
+            if point_id < 0 or not target_grid[i, j]:
                 continue
 
-            # 周囲に欠損値が残っている場合も計算しない
-            indices = grid[i-1:i+2, k-1:k+2]
-            heights = points[indices, 2]
+            # 周囲3×3に高さがない場合は計算しない
+            area = height_grid[i-1:i+2, j-1:j+2]
 
-            if np.any(heights == NODATA) or not np.isfinite(heights).all():
+            if not np.isfinite(area).all():
                 continue
 
             Dxx = (
-                points[grid[i, k+1], 2]
-                - 2 * points[grid[i, k], 2]
-                + points[grid[i, k-1], 2]
+                height_grid[i, j+1]
+                - 2 * height_grid[i, j]
+                + height_grid[i, j-1]
             ) / dx**2
 
             Dyy = (
-                points[grid[i+1, k], 2]
-                - 2 * points[grid[i, k], 2]
-                + points[grid[i-1, k], 2]
+                height_grid[i+1, j]
+                - 2 * height_grid[i, j]
+                + height_grid[i-1, j]
             ) / dy**2
 
             Dxy = (
-                points[grid[i+1, k+1], 2]
-                - points[grid[i+1, k-1], 2]
-                - points[grid[i-1, k+1], 2]
-                + points[grid[i-1, k-1], 2]
+                height_grid[i+1, j+1]
+                - height_grid[i+1, j-1]
+                - height_grid[i-1, j+1]
+                + height_grid[i-1, j-1]
             ) / (4 * dx * dy)
 
             curv = np.sqrt(Dxx**2 + 2 * Dxy**2 + Dyy**2)
 
-            curvs[grid[i, k]] = curv
+            curvs[point_id] = curv
 
-    print("\n曲率最大", max(curvs))
-    print("曲率最小", min(curvs))
-
-    strs = '\n'.join(map(str, curvs))
-    with open("curvs.txt", 'wt') as f:
-        f.write(strs)
-
+    valid_curvs = [c for c in curvs if c >= 0]
+    """ 
+    もう消していいかも
+    if len(valid_curvs) > 0:
+        print("曲率最大:", max(valid_curvs))
+        print("曲率最小:", min(valid_curvs))
+    """
     return curvs
 
 
-def reduce_points2(points, curvs, sikii):
-    """曲率が閾値以上の点と、格子の外周など計算できない点を残す."""
+# ==============================
+# 点群の削減
+# ==============================
 
-    reduced_points = []
+def reduce_points2(points, curvs, sikii, target_grid):
+    """曲率の閾値に基づいて点を削減する."""
+
+    keep = np.zeros(len(points), dtype=bool)
 
     for i in range(len(points)):
+        if target_grid[i] and (curvs[i] == -1 or curvs[i] >= sikii):
+            keep[i] = True
 
-        # 欠損値はVRMLに含めない
-        if points[i, 2] == NODATA or not np.isfinite(points[i, 2]):
-            continue
-
-        if curvs[i] == -1 or curvs[i] >= sikii:
-            reduced_points.append(points[i])
-
-    return reduced_points
+    return keep
 
 
-def zimen(grid, points):
-    """低い点を種として、周囲に広がる地面の点を判定する."""
+# ==============================
+# 建物のグループ分け
+# ==============================
 
-    grid = grid.copy()
+def divide_buildings(building_grid):
+    """隣接する建物の点をグループ分けする."""
 
-    # 欠損値や高さが不正な点を除外
-    valid = grid >= 0
-    invalid_indices = grid[valid]
+    structure = np.array([
+        [0, 1, 0],
+        [1, 1, 1],
+        [0, 1, 0]
+    ])
 
-    invalid_points = (
-        (points[invalid_indices, 2] == NODATA)
-        | (~np.isfinite(points[invalid_indices, 2]))
-    )
-
-    valid_cells = np.argwhere(valid)
-    for cell, invalid in zip(valid_cells, invalid_points):
-        if invalid:
-            grid[cell[0], cell[1]] = -1
-
-    valid = grid >= 0
-    indices = grid[valid]
-
-    if len(indices) == 0:
-        return np.array([], dtype=int)
-
-    # Z座標が低い順に並べる
-    order = np.argsort(points[indices, 2])
-
-    # 低い方から1/4を地面の種にする
-    n = len(indices)
-    seeds = indices[order[:max(1, n // 4)]]
-
-    ground = list(seeds)
-
-    # 点の番号から格子上の位置を取得できるようにする
-    cells = {
-        grid[i, j]: (i, j)
-        for i, j in np.argwhere(valid)
-    }
-
-    stack = list(seeds)
-
-    while stack:
-        current = stack.pop()
-
-        i, j = cells[current]
-
-        neighbors = [
-            (i-1, j),
-            (i+1, j),
-            (i, j-1),
-            (i, j+1)
-        ]
-
-        for ni, nj in neighbors:
-
-            if not (0 <= ni < grid.shape[0] and 0 <= nj < grid.shape[1]):
-                continue
-
-            neighbor = grid[ni, nj]
-
-            if neighbor == -1:
-                continue
-
-            dz = abs(points[neighbor, 2] - points[current, 2])
-
-            if dz < 2 and neighbor not in ground:
-                ground[neighbor] = True
-                stack.append(neighbor)
-
-    return np.array(list(ground), dtype=int)
+    labels, count = label(building_grid, structure)
+    #labelsは各マスがどのグループか番号が入る countは建物の数
+    return labels, count
 
 
-try:
-    points = read_dad()
-
-except FileNotFoundError as error:
-    print(f"ファイルが見つかりません: {error.filename}")
-    sys.exit(1)
-
-
-print(len(points))
-
-
-# 調整するパラメータ
-EPS_X = 0.3
-EPS_Y = 0.3
-
-cols, x_grid = align_axis(points[:, 0], EPS_X)
-rows, y_grid = align_axis(points[:, 1], EPS_Y)
-
-print("X方向の列数:", len(x_grid))
-print("Y方向の行数:", len(y_grid))
-
-
-# 2次元配列を作成（-1は点が存在しない場所）
-grid = np.full(
-    (len(y_grid), len(x_grid)),
-    -1,
-    dtype=int
-)
-
-# 格子に元の点の番号を格納
-grid[rows, cols] = np.arange(len(rows))
-
-
-# 欠損値を補完
-miss_point(points, grid)
-
-
-before = len(points)
-
-print("元の点数", before)
-
-
-if input("ENTERでcurvs.txtから読み込み: "):
-    curvs = calc_curvs(points, grid)
-
-else:
-    try:
-        with open("curvs.txt", "rt") as f:
-            curvs = [float(line) for line in f.read().splitlines()]
-
-        if len(curvs) != len(points):
-            print("点数が異なるため、曲率を再計算します")
-            curvs = calc_curvs(points, grid)
-
-    except FileNotFoundError:
-        curvs = calc_curvs(points, grid)
-
-
-# 曲率の閾値
-i = 1
-
-reduced_points = reduce_points2(points, curvs, i)
-
-after = len(reduced_points)
-
-print(
-    "sikii =", i,
-    "点数:", after,
-    "削減率:", 1 - after / before
-)
-
-
-# 曲率によって残す点の元のインデックスも取得する
-keep_indices = np.array([
-    index
-    for index in range(len(points))
-    if points[index, 2] != NODATA
-    and np.isfinite(points[index, 2])
-    and (curvs[index] == -1 or curvs[index] >= i)
-], dtype=int)
-
-points_to_vrml = np.asarray(reduced_points)
-
-
-# --------------------------------------------------
-# ここからVRML化の処理
-# --------------------------------------------------
-
+# ==============================
+# 三角形分割
+# ==============================
 
 def triangulate(points):
     """XY平面でドロネー三角形分割する."""
 
+    if len(points) < 3:
+        return np.empty((0, 3), dtype=int)
+
     xy_points = points[:, :2]
 
-    triangles = Delaunay(xy_points).simplices.copy()
+    #追加 うまくいかないときある。
+    try:
+        triangles = Delaunay(xy_points).simplices
+    except QhullError:
+        print("三角形分割できない点群がありました")
+        return np.empty((0, 3), dtype=int)
 
     # 三角形の頂点を反時計回りに統一
-    for index, triangle in enumerate(triangles):
+    for triangle in triangles:
 
         a = points[triangle[0]]
         b = points[triangle[1]]
@@ -349,102 +422,39 @@ def triangulate(points):
         )
 
         if cross < 0:
-            triangles[index] = triangle[::-1]
+            triangle[1], triangle[2] = triangle[2], triangle[1]
 
     return triangles
 
 
-def make_prism(top_points, bottom_points, triangles):
-    """
-    上面・底面・側面から閉じた立体を作る。
+# ==============================
+# VRML出力
+# ==============================
 
-    top_points: 上面の点
-    bottom_points: 底面の点
-    triangles: 上面の三角形
-    """
+def write_shape(f, points, triangles, color, crease_angle):
+    """1つのShapeをVRMLに出力する."""
 
-    n = len(top_points)
+    if len(points) < 3 or len(triangles) == 0:
+        return
 
-    # 上面と底面の点を結合
-    vertices = np.vstack([top_points, bottom_points])
-
-    faces = []
-
-    # 上面の三角形
-    # VRML座標では上向きになるように順番を逆にする
-    top_faces = triangles[:, [0, 2, 1]]
-
-    for triangle in top_faces:
-        faces.append(list(triangle))
-
-    # 底面の三角形
-    for triangle in triangles:
-        faces.append([
-            triangle[0] + n,
-            triangle[1] + n,
-            triangle[2] + n
-        ])
-
-    # 上面の三角形に1回だけ現れる辺が外周
-    edge_count = {}
-
-    for triangle in top_faces:
-        for j in range(3):
-
-            a = int(triangle[j])
-            b = int(triangle[(j + 1) % 3])
-
-            key = tuple(sorted((a, b)))
-
-            if key not in edge_count:
-                edge_count[key] = [1, a, b]
-            else:
-                edge_count[key][0] += 1
-
-    # 外周に側面を追加
-    for count, a, b in edge_count.values():
-
-        if count == 1:
-            faces.append([
-                a,
-                a + n,
-                b + n,
-                b
-            ])
-
-    return vertices, faces
-
-
-def write_shape(f, top_points, bottom_points, triangles, color, crease_angle):
-    """1つの閉じた立体をVRMLに出力する."""
-
-    vertices, faces = make_prism(
-        top_points,
-        bottom_points,
-        triangles
-    )
-
-    # VRMLの座標: x=X, y=Z(高さ), z=Y
+    # VRMLの座標: x=X, y=Z(高さ), z=-Y
     vrml_points = np.column_stack([
-        vertices[:, 0],
-        vertices[:, 2],
-        vertices[:, 1]
+        points[:, 0],
+        points[:, 2],
+        points[:, 1]
     ])
 
     f.write("Shape {\n")
-
     f.write(
-        "  appearance Appearance {\n"
-        "    material Material {\n"
-        f"      diffuseColor {color[0]} {color[1]} {color[2]}\n"
-        "    }\n"
-        "  }\n"
+        "  appearance Appearance { material Material { "
+        f"diffuseColor {color[0]} {color[1]} {color[2]} "
+        "ambientIntensity 0.25 "
+        "} }\n"
     )
 
     f.write("  geometry IndexedFaceSet {\n")
-    f.write("    solid TRUE\n")
+    f.write("    solid FALSE\n")
     f.write(f"    creaseAngle {crease_angle}\n")
-
     f.write("    coord Coordinate {\n")
     f.write("      point [\n")
 
@@ -455,14 +465,13 @@ def write_shape(f, top_points, bottom_points, triangles, color, crease_angle):
 
     f.write("      ]\n")
     f.write("    }\n")
-
     f.write("    coordIndex [\n")
 
-    for face in faces:
+    for triangle in triangles:
         f.write(
-            "      "
-            + ", ".join(map(str, face))
-            + ", -1\n"
+            f"        {triangle[0]},"
+            f"{triangle[1]},"
+            f"{triangle[2]},-1,\n"
         )
 
     f.write("    ]\n")
@@ -470,125 +479,249 @@ def write_shape(f, top_points, bottom_points, triangles, color, crease_angle):
     f.write("}\n")
 
 
-def write_vrml(path, objects):
-    """複数の立体を1つのVRMLファイルに出力する."""
+def write_vrml(path, ground_points, ground_triangles, building_groups):
+    """地面と建物を別々のShapeとしてVRMLに出力する."""
 
     with open(path, "w") as f:
 
         f.write("#VRML V2.0 utf8\n")
 
-        for obj in objects:
+        # 地面（緑色）
+        write_shape(
+            f,
+            ground_points,
+            ground_triangles,
+            (0.3, 0.5, 0.3),
+            ground_crease_angle
+        )
+
+        # 建物（灰色）
+        for building_points, building_triangles in building_groups:
+
             write_shape(
                 f,
-                obj[0],
-                obj[1],
-                obj[2],
-                obj[3],
-                obj[4]
+                building_points,
+                building_triangles,
+                (0.7, 0.7, 0.7),
+                building_crease_angle
             )
 
 
-# --------------------------------------------------
-# 地面と建物を分類
-# --------------------------------------------------
+"""
+ここからメイン
+"""
+start_time = time.perf_counter()
 
-ground_indices = zimen(grid, points)
+try:
+    points = read_dad()
 
-# 元のpointsのインデックス順に地面かどうかを記録
-ground_mask = np.zeros(len(points), dtype=bool)
-ground_mask[ground_indices] = True
-
-# 曲率によって残した点だけに絞る
-ground_mask = ground_mask[keep_indices]
-
-ground_points = points_to_vrml[ground_mask]
-building_points = points_to_vrml[~ground_mask]
-
-print("地面の点数:", len(ground_points))
-print("建物などの点数:", len(building_points))
+except FileNotFoundError as error:
+    print(f"ファイルが見つかりません: {error.filename}")
+    sys.exit(1)
 
 
-# --------------------------------------------------
-# 地面の立体を作成
-# --------------------------------------------------
+print("読み込み点数:", len(points))
 
-ground_triangles = triangulate(ground_points)
 
-# 地面の底面を地形の最低点から1m下に作る
-GROUND_THICKNESS = 1.0
+# グリッド作成
+EPS_X = 0.3
+EPS_Y = 0.3
 
-ground_bottom_z = np.min(ground_points[:, 2]) - GROUND_THICKNESS
+cols, x_grid = align_axis(points[:, 0], EPS_X)
+rows, y_grid = align_axis(points[:, 1], EPS_Y)
 
-ground_bottom_points = ground_points.copy()
-ground_bottom_points[:, 2] = ground_bottom_z
+print("X方向の列数:", len(x_grid))
+print("Y方向の行数:", len(y_grid))
 
-# 地面の色は緑、creaseAngleは1.2
-ground_object = (
-    ground_points,
-    ground_bottom_points,
-    ground_triangles,
-    (0.1, 0.8, 0.1),
-    1.2
+
+grid = np.full(
+    (len(y_grid), len(x_grid)),
+    -1,
+    dtype=int
+)
+
+grid[rows, cols] = np.arange(len(rows))
+
+
+# 欠損点の補完
+miss_point(points, grid)
+
+# 有効な点を判定
+valid_grid = make_valid_grid(points, grid)
+
+
+# 地面と建物の分離
+ground_grid = judge_field(points, grid, valid_grid)
+building_grid = valid_grid & ~ground_grid
+
+
+ground_before = np.count_nonzero(ground_grid)
+building_before = np.count_nonzero(building_grid)
+
+print("\n地面の処理前:", ground_before)
+print("建物の処理前:", building_before)
+
+
+# ==============================
+# 地面の処理
+# ==============================
+
+# 地面の高さを補完
+ground_surface = fill_ground_holes(
+    points,
+    grid,
+    ground_grid
+)
+
+# 地面を平滑化
+ground_surface = smoothing_field(ground_surface)
+
+# 地面の点の高さを更新
+for i, j in zip(*np.where(ground_grid)):
+    point_id = grid[i, j]
+    points[point_id, 2] = ground_surface[i, j]
+
+
+# 地面の曲率計算
+ground_curvs = calc_curvs(
+    points,
+    grid,
+    ground_grid,
+    ground_surface
+)
+
+# 地面の削減
+ground_keep = reduce_points2(
+    points,
+    ground_curvs,
+    ground_sikii,
+    np.isin(np.arange(len(points)), grid[ground_grid])
+)
+
+ground_points = points[ground_keep]
+
+
+# ==============================
+# 建物の処理
+# ==============================
+
+# 地面の平滑化前の高さを使うため、建物の高さを保存
+building_height_grid = np.full(grid.shape, np.nan)
+
+for i, j in zip(*np.where(building_grid)):
+    point_id = grid[i, j]
+    building_height_grid[i, j] = points[point_id, 2]
+
+
+# 建物の曲率計算
+building_curvs = calc_curvs(
+    points,
+    grid,
+    building_grid,
+    building_height_grid
+)
+
+# 建物の削減判定
+building_keep = reduce_points2(
+    points,
+    building_curvs,
+    building_sikii,
+    np.isin(np.arange(len(points)), grid[building_grid])
 )
 
 
-# --------------------------------------------------
-# 建物の立体を作成
-# --------------------------------------------------
+# 建物をグループ分け
+building_labels, building_count = divide_buildings(building_grid)
 
-building_object = None
+building_groups = []
+building_after = 0
 
-if len(building_points) >= 3:
+for group_id in range(1, building_count + 1):
 
-    building_triangles = triangulate(building_points)
+    group_grid = building_labels == group_id
+    group_ids = grid[group_grid]
 
-    # 地面の点から、建物の各点に最も近い地面の高さを探す
-    ground_tree = cKDTree(ground_points[:, :2])
+    # 点数が少ない建物は除外
+    if len(group_ids) < MIN_BUILDING_POINTS:
+        continue
 
-    distances, nearest_indices = ground_tree.query(
-        building_points[:, :2]
+    # 曲率によって点を削減
+    selected_ids = group_ids[building_keep[group_ids]]
+
+    if len(selected_ids) < 3:
+        continue
+
+    group_points = points[selected_ids]
+
+    # 三角形分割
+    group_triangles = triangulate(group_points)
+
+    if len(group_triangles) == 0:
+        continue
+
+    building_groups.append(
+        (group_points, group_triangles)
     )
 
-    # 建物の点と同じXY座標に、地面の高さを持つ根元の点を作る
-    building_bottom_points = building_points.copy()
-
-    building_bottom_points[:, 2] = (
-        ground_points[nearest_indices, 2]
-    )
-
-    # 建物の色は赤、creaseAngleは0.2
-    building_object = (
-        building_points,
-        building_bottom_points,
-        building_triangles,
-        (0.9, 0.1, 0.1),
-        0.2
-    )
+    building_after += len(group_points)
 
 
-# --------------------------------------------------
-# 3種類のVRMLを出力
-# --------------------------------------------------
+# ==============================
+# 地面の三角形分割
+# ==============================
 
-# 1. 全体（地面＋建物）
-all_objects = [ground_object]
-
-if building_object is not None:
-    all_objects.append(building_object)
-
-write_vrml("all.wrl", all_objects)
+ground_triangles = triangulate(ground_points)
 
 
-# 2. 地面のみ
-write_vrml("ground.wrl", [ground_object])
+# ==============================
+# 削減結果
+# ==============================
+
+ground_after = len(ground_points)
+total_before = ground_before + building_before
+total_after = ground_after + building_after
+
+print("\n---------- 削減結果 ----------")
+
+print("地面")
+print("処理前:", ground_before)
+print("処理後:", ground_after)
+if ground_before > 0:
+    print("削減率:", f"{(1 - ground_after / ground_before) * 100:.2f}%")
+
+print("\n建物")
+print("処理前:", building_before)
+print("処理後:", building_after)
+if building_before > 0:
+    print("削減率:", f"{(1 - building_after / building_before) * 100:.2f}%")
+
+print("\n全体")
+print("処理前:", total_before)
+print("処理後:", total_after)
+if total_before > 0:
+    print("削減率:", f"{(1 - total_after / total_before) * 100:.2f}%")
 
 
-# 3. 建物のみ
-if building_object is not None:
-    write_vrml("buildings.wrl", [building_object])
+# ==============================
+# VRML出力
+# ==============================
 
+print("\n地面の三角形数:", len(ground_triangles))
 
-print("VRML出力:")
-print("all.wrl")
-print("ground.wrl")
-print("buildings.wrl")
+building_triangle_count = sum(
+    len(triangles) for _, triangles in building_groups
+)
+
+print("建物の三角形数:", building_triangle_count)
+
+write_vrml(
+    output_file,
+    ground_points,
+    ground_triangles,
+    building_groups
+)
+
+print("VRML出力:", output_file)
+
+end_time = time.perf_counter()
+print("実行時間:", f"{end_time - start_time:.2f}秒")
