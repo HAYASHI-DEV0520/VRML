@@ -231,7 +231,7 @@ def zimen(grid, points):
             if neighbor == -1:
                 continue
 
-            dz = points[neighbor, 2] - points[current, 2]
+            dz = abs(points[neighbor, 2] - points[current, 2])
 
             if dz < 2 and neighbor not in ground:
                 ground.add(neighbor)
