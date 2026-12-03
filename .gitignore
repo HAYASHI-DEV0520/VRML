@@ -1,6 +1,7 @@
 *.dat
 *.wrl
 .venv/
+*.txt
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
