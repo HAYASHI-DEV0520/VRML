@@ -2,6 +2,11 @@ import sys
 import numpy as np
 from scipy.spatial import Delaunay
 
+# 以下に閾値を.
+sikii = 1
+output_file = f"sikii_{sikii}.wrl"
+
+
 files = [
     "53394610_dsm_1m.dat",
     "53394611_dsm_1m.dat",
@@ -163,13 +168,12 @@ else:
     except FileNotFoundError:
         curvs = calc_curvs(points, grid)
 
-# 以下に閾値を
-i = 1
+
 reduced_points = reduce_points2(points, curvs, i)
 after = len(reduced_points)
 
 print(
-    "sikii =", i,
+    "sikii =", sikii,
     "点数:", after,
     "削減率:", 1 - after / before
     )
@@ -252,6 +256,6 @@ triangles = triangulate(points_to_vrml)
 
 print("三角形数:", len(triangles))
 
-write_vrml("sikii_1.wrl", points_to_vrml, triangles)
+write_vrml(output_file, points_to_vrml, triangles)
 
-print("VRML出力: sikii_1.wrl")
+print("VRML出力:", output_file)
