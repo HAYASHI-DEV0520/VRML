@@ -2,36 +2,28 @@
 import sys
 import numpy as np
 from scipy.spatial import Delaunay, QhullError
+from config import INPUT_FILES, EPS_X, EPS_Y, GROUND_RATE, GROUND_BORDER, SMOOTH_BORDER, SMOOTH_ROUNDS, BUILDING_SIKII
 
 
 # =========================
 # 設定
 # =========================
 
-files = [
-    "53394610_dsm_1m.dat",
-    "53394611_dsm_1m.dat",
-    "53394620_dsm_1m.dat",
-    "53394621_dsm_1m.dat",
-    "53394630_dsm_1m.dat",
-    "53394631_dsm_1m.dat",
-    "53394640_dsm_1m.dat",
-    "53394641_dsm_1m.dat",
-]
+files = INPUT_FILES
 
-EPS_X = 0.3
-EPS_Y = 0.3
+EPS_X = EPS_X
+EPS_Y = EPS_Y
 
 # 地面判定
-RATE = 0.3
-BORDER = 0.7
+RATE = GROUND_RATE
+BORDER = GROUND_BORDER
 
 # 平滑化
-SMOOTH_BORDER = 0.7
-SMOOTH_ROUNDS = 3
+SMOOTH_BORDER = SMOOTH_BORDER
+SMOOTH_ROUNDS = SMOOTH_ROUNDS
 
 # 曲率の閾値
-THRESHOLD = 1.0
+THRESHOLD = BUILDING_SIKII
 
 
 # =========================
