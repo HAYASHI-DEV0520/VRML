@@ -44,7 +44,7 @@ valid_grid = make_valid_grid(points, grid)
 
 # 地面と建物の分離
 ground_grid = judge_field(points, grid, valid_grid)
-building_grid = valid_grid & ~ground_grid
+building_grid = valid_grid & ~ground_grid   #有効点と地面の差集合が建物と森
 
 ground_before = np.count_nonzero(ground_grid)
 building_before = np.count_nonzero(building_grid)
@@ -73,14 +73,13 @@ ground_points = points[ground_keep]
 # 建物の処理
 # ==============================
 
-# 地面の平滑化前の高さを使うため、建物の高さを保存
-building_height_grid = np.full(grid.shape, np.nan)
+# 建物のZ座標を取り出す
+building_height_grid = np.full(grid.shape, np.nan)  #gridと同じ形 nanで初期化
+building_height_grid[building_grid] = points[grid[building_grid], 2]    #building_grid が True の場所だけを取りだし、Z座標を取得.
 
-for i, j in zip(*np.where(building_grid)):
-    point_id = grid[i, j]
-    building_height_grid[i, j] = points[point_id, 2]
-
-building_curvs = calc_curvs(points, grid, building_grid, building_height_grid)
+building_curvs = calc_curvs(
+    points, grid, building_grid, building_height_grid
+)
 
 building_keep = reduce_points(
     points,
@@ -90,7 +89,7 @@ building_keep = reduce_points(
 )
 
 building_labels, building_count = divide_buildings(building_grid)
-
+"""グループ分けした建物で3角形分割を行う."""
 building_groups, building_after = extract_building_groups(
     points, grid, building_grid, building_labels, building_count,
     building_keep, triangulate
