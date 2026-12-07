@@ -1,22 +1,13 @@
 import sys
 import numpy as np
 from scipy.spatial import Delaunay
+from config import INPUT_FILES
 
 # 以下に閾値を.
 sikii = 1
 output_file = f"sikii_{sikii}.wrl"
 
-
-files = [
-    "53394610_dsm_1m.dat",
-    "53394611_dsm_1m.dat",
-    "53394620_dsm_1m.dat",
-    "53394621_dsm_1m.dat",
-    "53394630_dsm_1m.dat",
-    "53394631_dsm_1m.dat",
-    "53394640_dsm_1m.dat",
-    "53394641_dsm_1m.dat",
-]
+files = INPUT_FILES
 
 
 def read_dad():

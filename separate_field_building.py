@@ -3,34 +3,26 @@ import sys
 import numpy as np
 from scipy.spatial import Delaunay, QhullError
 from scipy import ndimage as ndi
+from config import INPUT_FILES, GROUND_BORDER, GROUND_RATE, SMOOTH_BORDER, SMOOTH_ROUNDS, MIN_BUILDING_POINTS, BUILDING_SIKII, OUTPUT_FILE
 
 
 # 以下に閾値を設定
-sikii = 1
-output_file = f"sikii_{sikii}.wrl"
+sikii = BUILDING_SIKII
+output_file = OUTPUT_FILE
 
 # 地面判定の閾値（古いjudge_field.pyと同じ）
-GROUND_BORDER = 0.7
-GROUND_RATE = 0.3
+GROUND_BORDER = GROUND_BORDER
+GROUND_RATE = GROUND_RATE
 
 # 地面平滑化の設定（古いsmoothing_field.pyと同じ）
-SMOOTH_BORDER = 0.7
-SMOOTH_ROUNDS = 3
+SMOOTH_BORDER = SMOOTH_BORDER
+SMOOTH_ROUNDS = SMOOTH_ROUNDS
 
 # 建物の最小点数（古いcompression_building.pyを参考）
-MIN_BUILDING_POINTS = 100
+MIN_BUILDING_POINTS = MIN_BUILDING_POINTS
 
 
-files = [
-    "53394610_dsm_1m.dat",
-    "53394611_dsm_1m.dat",
-    "53394620_dsm_1m.dat",
-    "53394621_dsm_1m.dat",
-    "53394630_dsm_1m.dat",
-    "53394631_dsm_1m.dat",
-    "53394640_dsm_1m.dat",
-    "53394641_dsm_1m.dat",
-]
+files = INPUT_FILES
 
 
 def read_dad():
