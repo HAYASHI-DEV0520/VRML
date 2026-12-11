@@ -15,7 +15,7 @@ GROUND_RATE = 0.3
 GROUND_BORDER = 0.7
 
 # 地面の平滑化
-SMOOTH_ROUNDS = 3
+SMOOTH_ROUNDS = 4
 SMOOTH_BORDER = 0.7
 
 # 点数が少ない建物を除外する閾値
