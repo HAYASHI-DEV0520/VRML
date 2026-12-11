@@ -25,17 +25,29 @@ MIN_BUILDING_POINTS = 100
 EPS_X = 0.3
 EPS_Y = 0.3
 
+# ==============================
+# ファイルパス設定
+# ==============================
+
+# 入力ファイル ベースディレクトリ
+DATA_BASE_DIR = "data/raw_data"
+DSM_INPUT_DIR = f"{DATA_BASE_DIR}/dsm_tiles"
+AXIS_INPUT_DIR = f"{DATA_BASE_DIR}/axis_data"
+
 # 出力ファイル
 OUTPUT_FILE = f"sikii_{GROUND_SIKII}_{BUILDING_SIKII}.wrl"
 
 # 入力ファイルリスト
 INPUT_FILES = [
-    "53394610_dsm_1m.dat",
-    "53394611_dsm_1m.dat",
-    "53394620_dsm_1m.dat",
-    "53394621_dsm_1m.dat",
-    "53394630_dsm_1m.dat",
-    "53394631_dsm_1m.dat",
-    "53394640_dsm_1m.dat",
-    "53394641_dsm_1m.dat",
+    f"{DSM_INPUT_DIR}/53394610_dsm_1m.dat",
+    f"{DSM_INPUT_DIR}/53394611_dsm_1m.dat",
+    f"{DSM_INPUT_DIR}/53394620_dsm_1m.dat",
+    f"{DSM_INPUT_DIR}/53394621_dsm_1m.dat",
+    f"{DSM_INPUT_DIR}/53394630_dsm_1m.dat",
+    f"{DSM_INPUT_DIR}/53394631_dsm_1m.dat",
+    f"{DSM_INPUT_DIR}/53394640_dsm_1m.dat",
+    f"{DSM_INPUT_DIR}/53394641_dsm_1m.dat",
 ]
+
+# Axis データファイル
+AXIS_FILE = f"{AXIS_INPUT_DIR}/axis.dat"

@@ -3,31 +3,23 @@ import os
 import time
 import numpy as np
 from scipy.spatial import Delaunay
+from config import INPUT_FILES, EPS_X, EPS_Y, GROUND_RATE, GROUND_BORDER, SMOOTH_BORDER, SMOOTH_ROUNDS
 
 
 # ==============================
 # 設定
 # ==============================
 
-files = [
-    "53394610_dsm_1m.dat",
-    "53394611_dsm_1m.dat",
-    "53394620_dsm_1m.dat",
-    "53394621_dsm_1m.dat",
-    "53394630_dsm_1m.dat",
-    "53394631_dsm_1m.dat",
-    "53394640_dsm_1m.dat",
-    "53394641_dsm_1m.dat",
-]
+files = INPUT_FILES
 
 NODATA = -9999.99
 
-EPS_X = 0.3
-EPS_Y = 0.3
+EPS_X = EPS_X
+EPS_Y = EPS_Y
 
 # 地面判定の設定
-GROUND_RATE = 0.3
-GROUND_BORDER = 0.7
+GROUND_RATE = GROUND_RATE
+GROUND_BORDER = GROUND_BORDER
 
 
 # ==============================
