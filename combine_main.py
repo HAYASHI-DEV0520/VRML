@@ -18,7 +18,7 @@ from curvature import calc_curvs, reduce_points
 from building_processing import divide_buildings, extract_building_groups
 from triangulation import triangulate
 from vrml_output import write_vrml
-
+from rmse import calculate_rmse
 
 start_time = time.perf_counter()
 
@@ -129,6 +129,42 @@ print("処理後:", total_after)
 if total_before > 0:
     print("削減率:", f"{(1 - total_after / total_before) * 100:.2f}%")
 
+# ==============================
+# RMSEによる形状の誤差評価
+# ==============================
+
+# 元の地面と建物の点群
+ground_original = points[grid[ground_grid]]
+building_original = points[grid[building_grid]]
+
+# 削減後の建物点群をまとめる
+if len(building_groups) > 0:
+    building_reduced = np.vstack(
+        [group_points for group_points, triangles in building_groups]
+    )
+else:
+    building_reduced = np.empty((0, 3))
+
+print("\n---------- RMSEによる誤差評価 ----------")
+
+ground_rmse = calculate_rmse(
+    ground_original, ground_points
+)
+
+building_rmse = calculate_rmse(
+    building_original, building_reduced
+)
+
+print("地面のRMSE:", f"{ground_rmse:.4f}" if ground_rmse is not None else "計算不可")
+print("建物のRMSE:", f"{building_rmse:.4f}" if building_rmse is not None else "計算不可")
+
+# 全体のRMSE
+all_original = np.vstack([ground_original, building_original])
+all_reduced = np.vstack([ground_points, building_reduced])
+
+total_rmse = calculate_rmse(all_original, all_reduced)
+
+print("全体のRMSE:", f"{total_rmse:.4f}" if total_rmse is None else "計算不可")
 # ==============================
 # VRML出力
 # ==============================
