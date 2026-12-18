@@ -1,6 +1,7 @@
 
 import numpy as np
 import matplotlib.pyplot as plt
+plt.rcParams["font.family"] = "Meiryo"
 
 # 画像出力の設定
 IMAGE_OUTPUT = True
